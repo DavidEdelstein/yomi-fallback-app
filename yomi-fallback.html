@@ -65,6 +65,7 @@
   .audio-btn.link { background: var(--surface2); border: 1px solid var(--accent-soft); color: var(--accent); }
   .audio-backup { display: block; padding: 6px 14px 10px; font-size: 0.82rem; color: var(--muted); text-decoration: underline; }
   .audio-note { padding: 10px 14px; background: var(--amber-bg); border: 1px solid #f0e0b6; border-radius: 10px; font-size: 0.85rem; color: #6d5a2e; line-height: 1.5; margin-bottom: 8px; }
+  .restored-banner { padding: 10px 14px; background: var(--amber-bg); border: 1px solid #f0e0b6; border-left: 3px solid var(--amber); border-radius: 0 8px 8px 0; font-size: 0.85rem; font-weight: 700; color: #6d5a2e; line-height: 1.5; margin-bottom: 12px; }
 </style>
 </head>
 <body>
@@ -110,6 +111,7 @@
   <div class="status" id="status"></div>
   <div class="divider"></div>
 
+  <div class="restored-banner" id="restoredBanner" style="display:none;"></div>
   <div class="section-label">Morning Post</div>
   <div class="output-wrap">
     <div class="output-header"><span>Ready to copy</span><span id="postChars"></span></div>
@@ -194,6 +196,7 @@
   <div class="status" id="kStatus"></div>
   <div class="divider"></div>
 
+  <div class="restored-banner" id="kRestoredBanner" style="display:none;"></div>
   <div class="section-label">Morning Post</div>
   <div class="output-wrap">
     <div class="output-header"><span>Ready to copy</span><span id="kPostChars"></span></div>
@@ -742,9 +745,135 @@ function kitzurAudio(shiurim, seg, exactOnly) {
   return items;
 }
 
+/* ===== Session memory (2026-12-15, David approved) =====
+   Remembers settings + the last generated result per tab in localStorage,
+   on the user's device only, so a refresh or accidental close doesn't lose
+   the post. A restored result is always labeled with the date it was
+   generated for and when it was generated, so it can't be mistaken for a
+   fresh generation. Every storage access is guarded: where localStorage
+   is unavailable (some file:// contexts) the app behaves exactly as
+   before — clean start, no errors. Generation is untouched, and no
+   Sefaria/Hebcal response is cached; only the user's own last result. */
+const SESSION_KEY = 'yomi-fallback-session-v1';
+const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+function emptySession() {
+  return {
+    v: 1,
+    tab: 'mishnah',
+    mishnah: { date: null, shiurim: null, override: null, result: null },
+    kitzur: { date: null, shiurim: null, override: null, result: null },
+  };
+}
+function validResult(r) {
+  return !!r && typeof r === 'object' &&
+    typeof r.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.date) &&
+    typeof r.post === 'string' && r.post.length > 0 &&
+    (r.reminder === null || typeof r.reminder === 'string') &&
+    Array.isArray(r.audio) &&
+    typeof r.segmentLabel === 'string' &&
+    typeof r.generatedAt === 'number' && isFinite(r.generatedAt);
+}
+/* Defensive shape check: anything malformed is dropped, never trusted. */
+function sanitizeSession(raw) {
+  if (!raw || typeof raw !== 'object' || raw.v !== 1) return null;
+  const s = emptySession();
+  if (raw.tab === 'mishnah' || raw.tab === 'kitzur') s.tab = raw.tab;
+  for (const tab of ['mishnah', 'kitzur']) {
+    const src = raw[tab];
+    if (!src || typeof src !== 'object') continue;
+    if (typeof src.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(src.date)) s[tab].date = src.date;
+    if (src.shiurim && typeof src.shiurim === 'object' && !Array.isArray(src.shiurim)) {
+      const sh = {};
+      for (const k of Object.keys(src.shiurim)) if (typeof src.shiurim[k] === 'boolean') sh[k] = src.shiurim[k];
+      s[tab].shiurim = sh;
+    }
+    if (src.override && typeof src.override === 'object' && !Array.isArray(src.override)) s[tab].override = src.override;
+    if (validResult(src.result)) s[tab].result = src.result;
+  }
+  return s;
+}
+function loadSession(store) {
+  try {
+    if (!store) return null;
+    const raw = store.getItem(SESSION_KEY);
+    if (!raw) return null;
+    return sanitizeSession(JSON.parse(raw));
+  } catch (e) { return null; }
+}
+function saveSession(store, session) {
+  try {
+    if (!store) return false;
+    store.setItem(SESSION_KEY, JSON.stringify(session));
+    return true;
+  } catch (e) { return false; }
+}
+function browserStore() {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const s = window.localStorage;
+    const probe = SESSION_KEY + '-probe';
+    s.setItem(probe, '1');
+    s.removeItem(probe);
+    return s;
+  } catch (e) { return null; }
+}
+/* A fresh generation replaces that tab's saved result; the other tab's
+   saved result is untouched. */
+function recordResult(session, tab, ymd, result, nowMs) {
+  session[tab].result = {
+    date: ymd,
+    post: result.post,
+    reminder: result.reminder,
+    audio: result.audio || [],
+    segmentLabel: result.segmentLabel,
+    hebrewLabel: result.hebrewLabel || null,
+    generatedAt: nowMs,
+  };
+  return session;
+}
+function restoredLabel(result) {
+  const [y, m, d] = result.date.split('-').map(Number);
+  const forLabel = `${WEEKDAY_NAMES[weekdayOf(result.date)]}, ${MONTH_NAMES[m - 1]} ${d}, ${y}`;
+  const g = new Date(result.generatedAt);
+  let h = g.getHours();
+  const ampm = h >= 12 ? 'PM' : 'AM';
+  h = h % 12 || 12;
+  const genLabel = `${WEEKDAY_NAMES[g.getDay()].slice(0, 3)}, ${MONTH_NAMES[g.getMonth()].slice(0, 3)} ${g.getDate()} at ${h}:${pad2(g.getMinutes())} ${ampm}`;
+  return `↩ Restored — generated for ${forLabel} (generated ${genLabel}). Tap Generate for a fresh post.`;
+}
+
 /* ===== Browser UI wiring (skipped when loaded by the test harness) ===== */
 if (typeof document !== 'undefined' && document.getElementById) {
   const $ = id => document.getElementById(id);
+  /* Session memory: store may be null (storage unavailable) — then every
+     save is a no-op and the app behaves exactly as before. */
+  const store = browserStore();
+  const session = loadSession(store) || emptySession();
+  let restoring = false;
+  function persist() {
+    if (restoring) return;
+    session.tab = $('panelKitzur').hidden ? 'mishnah' : 'kitzur';
+    session.mishnah.date = $('pickedDate').value || null;
+    session.mishnah.shiurim = {};
+    document.querySelectorAll('.shiur-check').forEach(c => { session.mishnah.shiurim[c.value] = c.checked; });
+    session.mishnah.override = {
+      book: $('manualBook').value || null,
+      perek: Number($('manualPerek').value) || null,
+      from: Number($('manualFrom').value) || null,
+      to: Number($('manualTo').value) || null,
+    };
+    session.kitzur.date = $('kPickedDate').value || null;
+    session.kitzur.shiurim = {};
+    document.querySelectorAll('.k-shiur-check').forEach(c => { session.kitzur.shiurim[c.value] = c.checked; });
+    session.kitzur.override = {
+      fromSiman: Number($('kManualFromSiman').value) || null,
+      fromSeif: Number($('kManualFromSeif').value) || null,
+      toSiman: Number($('kManualToSiman').value) || null,
+      toSeif: Number($('kManualToSeif').value) || null,
+    };
+    saveSession(store, session);
+  }
   let current = { date: null, post: '', reminder: null };
   function setStatus(msg, type) {
     const el = $('status');
@@ -785,8 +914,17 @@ if (typeof document !== 'undefined' && document.getElementById) {
     }
     wrap.style.display = '';
   }
-  function render(ymd, result) {
+  function render(ymd, result, restored) {
     current = { date: ymd, post: result.post, reminder: result.reminder };
+    const banner = $('restoredBanner');
+    if (restored) {
+      banner.textContent = restoredLabel(result);
+      banner.style.display = '';
+    } else {
+      banner.style.display = 'none';
+      recordResult(session, 'mishnah', ymd, result, Date.now());
+      persist();
+    }
     renderAudio('audioWrap', 'audioList', result.audio);
     $('postOut').textContent = result.post;
     $('postChars').textContent = result.post.length + ' chars';
@@ -802,7 +940,8 @@ if (typeof document !== 'undefined' && document.getElementById) {
       $('copyReminderBtn').disabled = false;
       $('dlReminderBtn').disabled = false;
     }
-    setStatus(`✓ Ready — ${result.segmentLabel} (${formatDisplayDate(ymd)})`, 'success');
+    setStatus(restored ? restoredLabel(result)
+      : `✓ Ready — ${result.segmentLabel} (${formatDisplayDate(ymd)})`, restored ? '' : 'success');
   }
   async function run(ymd) {
     $('pickedDate').value = ymd;
@@ -843,6 +982,7 @@ if (typeof document !== 'undefined' && document.getElementById) {
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
   }
   window.addEventListener('DOMContentLoaded', () => {
+    restoring = true; // no saves until restore has run (end of this handler)
     $('pickedDate').value = addDays(nyToday(), 1);
     const bookSel = $('manualBook');
     Object.keys(BOOKS).sort((a, b) => BOOKS[a].localeCompare(BOOKS[b])).forEach(slug => {
@@ -912,6 +1052,7 @@ if (typeof document !== 'undefined' && document.getElementById) {
       $('tabBtnMishnah').classList.toggle('active', mishnah);
       $('tabBtnKitzur').classList.toggle('active', !mishnah);
       try { history.replaceState(null, '', mishnah ? '#mishnah' : '#kitzur'); } catch (e) {}
+      persist();
     };
     $('tabBtnMishnah').addEventListener('click', () => showTab('mishnah'));
     $('tabBtnKitzur').addEventListener('click', () => showTab('kitzur'));
@@ -929,8 +1070,17 @@ if (typeof document !== 'undefined' && document.getElementById) {
       ['kTodayBtn', 'kTomorrowBtn', 'kDateBtn', 'kManualBtn'].forEach(id => { $(id).disabled = busy; });
     };
     const kCheckedShiurim = () => Array.from(document.querySelectorAll('.k-shiur-check')).filter(c => c.checked).map(c => c.value);
-    const renderKitzur = (ymd, result) => {
+    const renderKitzur = (ymd, result, restored) => {
       currentK = { date: ymd, post: result.post, reminder: result.reminder };
+      const banner = $('kRestoredBanner');
+      if (restored) {
+        banner.textContent = restoredLabel(result);
+        banner.style.display = '';
+      } else {
+        banner.style.display = 'none';
+        recordResult(session, 'kitzur', ymd, result, Date.now());
+        persist();
+      }
       renderAudio('kAudioWrap', 'kAudioList', result.audio);
       $('kPostOut').textContent = result.post;
       $('kPostChars').textContent = result.post.length + ' chars';
@@ -946,7 +1096,8 @@ if (typeof document !== 'undefined' && document.getElementById) {
         $('kCopyReminderBtn').disabled = false;
         $('kDlReminderBtn').disabled = false;
       }
-      kSetStatus(`✓ Ready — ${result.segmentLabel} · ${result.hebrewLabel} (${formatDisplayDate(ymd)})`, 'success');
+      kSetStatus(restored ? restoredLabel(result)
+        : `✓ Ready — ${result.segmentLabel} · ${result.hebrewLabel} (${formatDisplayDate(ymd)})`, restored ? '' : 'success');
     };
     const runKitzur = async ymd => {
       $('kPickedDate').value = ymd;
@@ -998,6 +1149,51 @@ if (typeof document !== 'undefined' && document.getElementById) {
         renderKitzur(ymd, await generateKitzurManual(ymd, s1, f1, s2, f2, kCheckedShiurim()));
       } catch (err) { kSetStatus('⚠ ' + err.message, 'error'); } finally { kSetBusy(false); }
     });
+
+    /* ----- Session memory: save on any settings change (registered last,
+       after the sync handlers, so dependent selects have settled) ----- */
+    ['pickedDate', 'kPickedDate', 'manualBook', 'manualPerek', 'manualFrom', 'manualTo',
+     'kManualFromSiman', 'kManualFromSeif', 'kManualToSiman', 'kManualToSeif']
+      .forEach(id => $(id).addEventListener('change', persist));
+    document.querySelectorAll('.shiur-check, .k-shiur-check')
+      .forEach(c => c.addEventListener('change', persist));
+
+    /* ----- Session restore: settings + last post per tab, clearly labeled.
+       An explicit #kitzur/#mishnah hash wins over the saved tab. Any
+       failure here leaves the clean-start app untouched. ----- */
+    try {
+      const sm = session.mishnah, sk = session.kitzur;
+      if (sm.date) $('pickedDate').value = sm.date;
+      if (sk.date) $('kPickedDate').value = sk.date;
+      if (sm.shiurim) document.querySelectorAll('.shiur-check')
+        .forEach(c => { if (c.value in sm.shiurim) c.checked = sm.shiurim[c.value]; });
+      if (sk.shiurim) document.querySelectorAll('.k-shiur-check')
+        .forEach(c => { if (c.value in sk.shiurim) c.checked = sk.shiurim[c.value]; });
+      if (sm.override && BOOKS[sm.override.book]) {
+        bookSel.value = sm.override.book;
+        syncManualPerakim();
+        if (sm.override.perek) { $('manualPerek').value = sm.override.perek; syncManualMishnayot(); }
+        if (sm.override.from) $('manualFrom').value = sm.override.from;
+        if (sm.override.to) $('manualTo').value = sm.override.to;
+        if (Number($('manualTo').value) < Number($('manualFrom').value)) $('manualTo').value = $('manualFrom').value;
+      }
+      if (sk.override) {
+        if (sk.override.fromSiman) $('kManualFromSiman').value = sk.override.fromSiman;
+        kSyncFrom();
+        if (sk.override.fromSeif) $('kManualFromSeif').value = sk.override.fromSeif;
+        if (sk.override.toSiman) $('kManualToSiman').value = sk.override.toSiman;
+        kFillSeifim($('kManualToSiman'), $('kManualToSeif'));
+        if (sk.override.toSeif) $('kManualToSeif').value = sk.override.toSeif;
+        if ($('kManualToSiman').value === $('kManualFromSiman').value &&
+            Number($('kManualToSeif').value) < Number($('kManualFromSeif').value)) {
+          $('kManualToSeif').value = $('kManualFromSeif').value;
+        }
+      }
+      if (sm.result) render(sm.result.date, sm.result, true);
+      if (sk.result) renderKitzur(sk.result.date, sk.result, true);
+      if (location.hash !== '#kitzur' && location.hash !== '#mishnah') showTab(session.tab);
+    } catch (e) { /* restore is a convenience; never block the app */ }
+    restoring = false;
   });
 }
 </script>

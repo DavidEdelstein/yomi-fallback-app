@@ -25,6 +25,7 @@ The app needs an internet connection when generating: the calendars are built in
 - **Mishnah Yomi tab** — morning post + evening reminder in the exact nightly format, including the Erev Shabbos variant (Friday itself gets no reminder), cross-perek and cross-masechta days, and a manual override (pick any masechta / perek / mishnah range) for catch-up posts.
 - **Kitzur Shulchan Aruch Yomi tab** — morning post + reminder, Translator's Note handling, footnotes stripped, month-length splits/merges handled the same way as the nightly job, and a manual override that can span simanim.
 - Shiur lists are checkboxes: uncheck a rabbi who has no shiur that day and the numbered list renumbers itself.
+- **Session memory:** the app remembers your tab, date, checkboxes, override picks, and last generated post (with its audio buttons) on your device — refresh or reopen and it's restored under a "Restored — generated for …" label so it's never mistaken for a fresh post.
 - **Audio buttons** under each generated post, in shiur order, following the checkboxes. The app holds no audio — every button is a link:
   - **Bankier** and **Sova** buttons open the exact audio file for the day (Sova's index is built into the file; month-length split/merged days are handled, and a smaller Drive-folder backup link sits under Sova's button).
   - **Reznik, Lebowitz, Wiener, Elefant** buttons open that rabbi's OU Torah series page — pick the day's episode there.
