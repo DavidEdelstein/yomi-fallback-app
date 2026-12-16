@@ -3,7 +3,7 @@
    (Sefaria, Hebcal, audio hosts) are never intercepted or cached, so text
    can never go stale. CACHE_VERSION is stamped by build_app.py from the
    index.html build hash; every app push therefore updates installed copies. */
-const CACHE_VERSION = 'yomi-fallback-3b1e406235e6';
+const CACHE_VERSION = 'yomi-fallback-d0892dd1ff28';
 const APP_SHELL = [
   './',
   './index.html',
