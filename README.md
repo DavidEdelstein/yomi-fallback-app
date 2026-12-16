@@ -2,10 +2,18 @@
 
 A self-contained browser app that generates the daily **Mishnah Yomi** and **Kitzur Shulchan Aruch Yomi** posts — a manual fallback if the nightly automation ever fails.
 
-## How to use it
+## Install it as an app (recommended for everyday use)
+
+The app is also a Progressive Web App hosted from this repo:
+
+**https://davidedelstein.github.io/yomi-fallback-app/**
+
+On Android: open that link in **Chrome**, then menu (⋮) → **Install app** (or **Add to Home screen**). You get a home-screen icon that opens full-screen like a regular app, and it updates itself automatically whenever a new version is pushed here — no re-downloading files. The app shell is cached, so it opens even offline; generating a post still needs an internet connection (texts are fetched live from Sefaria, dates via Hebcal).
+
+## Or use the standalone file (the deep fallback)
 
 1. Download `yomi-fallback.html` (use the **Download raw file** button on the file's page).
-2. Open the file in any browser — phone or computer. No install, no sign-in.
+2. Open the file in any browser — phone or computer. No install, no sign-in. This copy depends on nothing but the file itself, so it still works even if GitHub (or anything else) is down. Keep it as the bunker copy.
 3. Pick a date (or use Today / Tomorrow), check the shiurim you have, and tap **Generate**.
 4. Use **Copy** to paste the post into WhatsApp, or **Download .txt** to save it as a file.
 5. Under the post, **audio buttons** appear in shiur order. Tap each one to get that rabbi's shiur for the day, then attach the files in WhatsApp in the same order.
